@@ -1,9 +1,10 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
+  // Hostinger (y cualquier servidor Node) ejecuta la app en modo standalone.
+  output: "standalone",
   turbopack: {
     rules: {
       "*.css": {

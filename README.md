@@ -1,36 +1,59 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Mi Plan Jax · por En Jacksonville
 
-## Getting Started
+Herramienta para emprendedores hispanos de Jacksonville: convierte una idea en un plan de negocio con IA, en español.
 
-First, run the development server:
+**Herramientas:** Modelo de negocio (Lean Canvas) · Análisis FODA · Cliente ideal · Plan de 90 días · Pitch · Recursos locales.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+**Stack:** Next.js 16 + Tailwind · Supabase (login y base de datos) · API de Claude (IA) · Hostinger (hosting Node.js).
+
+---
+
+## 1. Supabase
+
+1. Crea un proyecto nuevo en Supabase (región `us-east-1`).
+2. Ve a **SQL Editor**, pega todo el archivo `supabase/migrations/20261202000000_mi_plan_jax.sql` y dale **Run**.
+3. En **Authentication → URL Configuration**:
+   - **Site URL:** `https://emprende.enjacksonville.com`
+   - **Redirect URLs:** agrega `https://emprende.enjacksonville.com/auth/confirm`
+4. (Opcional) En **Authentication → Emails**, traduce al español el correo de confirmación.
+5. Copia la **Project URL** y la **Publishable key** de **Project Settings → API**.
+
+## 2. Hostinger (Cloud Startup)
+
+1. **Websites → Create Website → Web App → Import Git Repository** y elige este repositorio.
+2. Framework: Next.js (se detecta solo). Comandos: `npm run build`.
+3. Agrega las variables de entorno de `.env.example` con tus valores reales.
+4. Conecta el dominio `emprende.enjacksonville.com`. Como el dominio principal ya está en uso, Hostinger te dirá qué registro DNS (A o CNAME) crear para el subdominio.
+5. Cada `git push` a `main` vuelve a desplegar la app.
+
+## 3. Cambiar el plan de un miembro (mientras no hay Stripe)
+
+En Supabase → SQL Editor:
+
+```sql
+update public.profiles set plan_id = 'emprendedor'
+where id = (select id from auth.users where email = 'correo@ejemplo.com');
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Planes y límites se editan en la tabla `public.plans` (`max_projects`, `daily_ai_actions`).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Desarrollo local
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+cp .env.example .env.local   # y llena los valores
+npm install
+npm run dev                  # http://localhost:3000
+```
 
-## Learn More
+## Seguridad
 
-To learn more about Next.js, take a look at the following resources:
+- Cada usuario solo ve sus propios proyectos (Row Level Security en todas las tablas).
+- El usuario no puede cambiarse de plan ni borrar su historial de uso para saltarse el límite diario.
+- El límite de proyectos se aplica en la base de datos, no solo en la app.
+- La clave de la IA vive solo en el servidor.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Próximos pasos
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- Pagos con Stripe (checkout + webhook que actualiza `profiles.plan_id`).
+- Marcar como "Miembro" la ficha del negocio en Voxel cuando alguien pague.
+- Herramienta gratis: "Ruta para abrir tu negocio en Jacksonville".
