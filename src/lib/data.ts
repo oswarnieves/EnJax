@@ -1,72 +1,81 @@
 import "server-only";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { createClient } from "./supabase/server";
+import { and, count, desc, eq, gte } from "drizzle-orm";
+import { db } from "@/db/pool";
+import { aiUsage, modules, projects } from "@/db/schema";
+import { auth } from "./auth";
+import { getPlan, startOfTodayJax } from "./plans";
 import type { Answers } from "./questions";
 
 export type Project = {
   id: string;
   name: string;
   answers: Answers;
-  created_at: string;
-  updated_at: string;
+  createdAt: Date;
+  updatedAt: Date;
 };
 
 export type ModuleRow = {
   id: string;
   kind: string;
   content: Record<string, unknown>;
-  updated_at: string;
+  updatedAt: Date;
 };
 
-/** Usuario actual verificado (JWT validado). Redirige a /entrar si no hay sesión. */
+export type SessionUser = { id: string; email: string; name: string; planId: string };
+
+export async function getOptionalUser(): Promise<SessionUser | null> {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session) return null;
+  const u = session.user as typeof session.user & { planId?: string | null };
+  return { id: u.id, email: u.email, name: u.name, planId: u.planId ?? "gratis" };
+}
+
+/** Usuario con sesión válida. Redirige a /entrar si no la hay. */
 export async function requireUser() {
-  const supabase = await createClient();
-  const { data } = await supabase.auth.getClaims();
-  const claims = data?.claims;
-  if (!claims?.sub) redirect("/entrar");
-  return { supabase, user: { id: claims.sub, email: (claims.email as string) ?? "" } };
+  const user = await getOptionalUser();
+  if (!user) redirect("/entrar");
+  return user;
 }
 
-export async function getOptionalUser() {
-  const supabase = await createClient();
-  const { data } = await supabase.auth.getClaims();
-  return data?.claims?.sub ? { id: data.claims.sub, email: (data.claims.email as string) ?? "" } : null;
+export async function getQuota(user: SessionUser) {
+  const plan = getPlan(user.planId);
+  const [row] = await db
+    .select({ used: count() })
+    .from(aiUsage)
+    .where(and(eq(aiUsage.userId, user.id), gte(aiUsage.createdAt, startOfTodayJax())));
+  return { used: row?.used ?? 0, daily_limit: plan.dailyAiActions, plan_id: user.planId };
 }
 
-export async function getQuota() {
-  const { supabase } = await requireUser();
-  const { data } = await supabase.rpc("my_ai_quota").single<{
-    used: number;
-    daily_limit: number;
-    plan_id: string;
-  }>();
-  return data ?? { used: 0, daily_limit: 3, plan_id: "gratis" };
+export async function listProjects(user: SessionUser) {
+  const rows = await db
+    .select()
+    .from(projects)
+    .where(eq(projects.userId, user.id))
+    .orderBy(desc(projects.updatedAt));
+
+  const counts = await db
+    .select({ projectId: modules.projectId, n: count() })
+    .from(modules)
+    .where(eq(modules.userId, user.id))
+    .groupBy(modules.projectId);
+  const byProject = new Map(counts.map((c) => [c.projectId, c.n]));
+
+  return rows.map((p) => ({ ...(p as Project), moduleCount: byProject.get(p.id) ?? 0 }));
 }
 
-export async function listProjects() {
-  const { supabase } = await requireUser();
-  const { data, error } = await supabase
-    .from("projects")
-    .select("id, name, answers, created_at, updated_at, modules(count)")
-    .order("updated_at", { ascending: false });
-  if (error) throw error;
-  return (data ?? []).map((p) => ({
-    ...(p as unknown as Project),
-    moduleCount: (p.modules as unknown as { count: number }[])?.[0]?.count ?? 0,
-  }));
-}
-
-export async function getProject(id: string) {
-  const { supabase } = await requireUser();
-  const { data: project } = await supabase
-    .from("projects")
-    .select("id, name, answers, created_at, updated_at")
-    .eq("id", id)
-    .maybeSingle<Project>();
+/** Proyecto del usuario (o null si no existe o es de otra persona). */
+export async function getProject(user: SessionUser, id: string) {
+  const [project] = await db
+    .select()
+    .from(projects)
+    .where(and(eq(projects.id, id), eq(projects.userId, user.id)))
+    .limit(1);
   if (!project) return null;
-  const { data: modules } = await supabase
-    .from("modules")
-    .select("id, kind, content, updated_at")
-    .eq("project_id", id);
-  return { project, modules: (modules ?? []) as ModuleRow[] };
+  const mods = await db
+    .select({ id: modules.id, kind: modules.kind, content: modules.content, updatedAt: modules.updatedAt })
+    .from(modules)
+    .where(and(eq(modules.projectId, id), eq(modules.userId, user.id)));
+  return { project: project as Project, modules: mods as ModuleRow[] };
 }

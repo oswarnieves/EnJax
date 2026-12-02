@@ -3,97 +3,123 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { refresh, revalidatePath } from "next/cache";
+import { and, count, eq, sql } from "drizzle-orm";
+import { APIError } from "better-auth/api";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
-import { requireUser } from "@/lib/data";
+import { db } from "@/db/pool";
+import { aiUsage, modules, projects, user as userTable } from "@/db/schema";
+import { auth } from "@/lib/auth";
+import { getQuota, requireUser } from "@/lib/data";
+import { getPlan } from "@/lib/plans";
 import { ALL_QUESTIONS, type Answers } from "@/lib/questions";
 import { getModule } from "@/lib/modules";
 import { generateModule, summarizeModules } from "@/lib/ai";
 
 export type FormState = { error?: string; message?: string } | undefined;
 
-async function siteUrl() {
-  if (process.env.NEXT_PUBLIC_SITE_URL) return process.env.NEXT_PUBLIC_SITE_URL.replace(/\/$/, "");
-  const h = await headers();
-  const host = h.get("x-forwarded-host") ?? h.get("host");
-  const proto = h.get("x-forwarded-proto") ?? "https";
-  return `${proto}://${host}`;
-}
-
 function safeNext(value: FormDataEntryValue | null) {
   const v = typeof value === "string" ? value : "";
   return v.startsWith("/") && !v.startsWith("//") ? v : "/proyectos";
 }
 
+function errorCode(e: unknown) {
+  return e instanceof APIError ? ((e.body as { code?: string } | undefined)?.code ?? "") : "";
+}
+
 // ───────────── Autenticación ─────────────
 
-const credentials = z.object({
-  email: z.email("Escribe un correo válido."),
-  password: z.string().min(8, "La contraseña debe tener al menos 8 caracteres."),
-});
+const email = z.email("Escribe un correo válido.");
+const password = z.string().min(8, "La contraseña debe tener al menos 8 caracteres.").max(128);
 
 export async function signIn(_: FormState, formData: FormData): Promise<FormState> {
-  const parsed = credentials.safeParse({
+  const parsed = z.object({ email, password }).safeParse({
     email: formData.get("email"),
     password: formData.get("password"),
   });
   if (!parsed.success) return { error: parsed.error.issues[0].message };
 
-  const supabase = await createClient();
-  const { error } = await supabase.auth.signInWithPassword(parsed.data);
-  if (error) {
-    return {
-      error:
-        error.code === "email_not_confirmed"
-          ? "Confirma tu correo primero: te enviamos un enlace al registrarte."
-          : "Correo o contraseña incorrectos.",
-    };
+  try {
+    await auth.api.signInEmail({
+      body: { ...parsed.data, callbackURL: "/proyectos" },
+      headers: await headers(),
+    });
+  } catch (e) {
+    const code = errorCode(e);
+    if (code === "EMAIL_NOT_VERIFIED") {
+      return { error: "Confirma tu correo primero. Te acabamos de enviar el enlace otra vez." };
+    }
+    if (e instanceof APIError && e.status === "TOO_MANY_REQUESTS") {
+      return { error: "Demasiados intentos. Espera un minuto e inténtalo de nuevo." };
+    }
+    return { error: "Correo o contraseña incorrectos." };
   }
   redirect(safeNext(formData.get("next")));
 }
 
 export async function signUp(_: FormState, formData: FormData): Promise<FormState> {
-  const parsed = credentials
-    .extend({ full_name: z.string().trim().min(2, "Escribe tu nombre.").max(80) })
+  const parsed = z
+    .object({ email, password, name: z.string().trim().min(2, "Escribe tu nombre.").max(80) })
     .safeParse({
       email: formData.get("email"),
       password: formData.get("password"),
-      full_name: formData.get("full_name"),
+      name: formData.get("full_name"),
     });
   if (!parsed.success) return { error: parsed.error.issues[0].message };
 
-  const supabase = await createClient();
-  const { data, error } = await supabase.auth.signUp({
-    email: parsed.data.email,
-    password: parsed.data.password,
-    options: {
-      data: { full_name: parsed.data.full_name },
-      emailRedirectTo: `${await siteUrl()}/auth/confirm?next=/proyectos/nuevo`,
-    },
-  });
-  if (error) {
-    return {
-      error:
-        error.code === "user_already_exists"
-          ? "Ya existe una cuenta con ese correo. Entra con tu contraseña."
-          : "No pudimos crear tu cuenta. Inténtalo de nuevo en unos minutos.",
-    };
+  try {
+    await auth.api.signUpEmail({
+      body: { ...parsed.data, callbackURL: "/proyectos/nuevo" },
+      headers: await headers(),
+    });
+  } catch (e) {
+    if (errorCode(e).startsWith("USER_ALREADY_EXISTS")) {
+      return { error: "Ya existe una cuenta con ese correo. Entra con tu contraseña." };
+    }
+    console.error("Error al registrar", e);
+    return { error: "No pudimos crear tu cuenta. Inténtalo de nuevo en unos minutos." };
   }
-  if (data.session) redirect("/proyectos/nuevo");
   return { message: "¡Listo! Revisa tu correo y haz clic en el enlace para confirmar tu cuenta." };
 }
 
+export async function requestPasswordReset(_: FormState, formData: FormData): Promise<FormState> {
+  const parsed = email.safeParse(formData.get("email"));
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+  try {
+    await auth.api.requestPasswordReset({
+      body: { email: parsed.data, redirectTo: "/restablecer" },
+      headers: await headers(),
+    });
+  } catch (e) {
+    console.error("Error al pedir restablecer contraseña", e);
+  }
+  // Mismo mensaje exista o no la cuenta, para no revelar qué correos están registrados.
+  return { message: "Si ese correo tiene cuenta, te enviamos un enlace para crear una nueva contraseña." };
+}
+
+export async function resetPassword(_: FormState, formData: FormData): Promise<FormState> {
+  const parsed = z.object({ token: z.string().min(10), newPassword: password }).safeParse({
+    token: formData.get("token"),
+    newPassword: formData.get("password"),
+  });
+  if (!parsed.success) {
+    return { error: parsed.error.issues.find((i) => i.path[0] === "newPassword")?.message ?? "Enlace no válido." };
+  }
+  try {
+    await auth.api.resetPassword({ body: parsed.data, headers: await headers() });
+  } catch {
+    return { error: "El enlace no es válido o ya venció. Pide uno nuevo." };
+  }
+  redirect("/entrar?reset=ok");
+}
+
 export async function signOut() {
-  const supabase = await createClient();
-  await supabase.auth.signOut();
+  await auth.api.signOut({ headers: await headers() });
   redirect("/");
 }
 
 // ───────────── Proyectos ─────────────
 
-export async function createProject(_: FormState, formData: FormData): Promise<FormState> {
-  const { supabase } = await requireUser();
-
+function readAnswers(formData: FormData): Answers | { error: string } {
   const answers: Answers = {};
   for (const q of ALL_QUESTIONS) {
     const value = String(formData.get(q.id) ?? "").trim().slice(0, 1500);
@@ -101,43 +127,48 @@ export async function createProject(_: FormState, formData: FormData): Promise<F
     if (q.options && value && !q.options.includes(value)) return { error: `Opción no válida en “${q.label}”.` };
     if (value) answers[q.id] = value;
   }
+  return answers;
+}
 
-  const { data, error } = await supabase
-    .from("projects")
-    .insert({ name: answers.nombre.slice(0, 120), answers })
-    .select("id")
-    .single();
+export async function createProject(_: FormState, formData: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const answers = readAnswers(formData);
+  if ("error" in answers) return { error: answers.error as string };
 
-  if (error) {
-    if (error.message.includes("LIMITE_PROYECTOS")) {
-      return { error: "Llegaste al límite de proyectos de tu plan. Mejora tu plan para crear más." };
-    }
-    return { error: "No pudimos guardar tu proyecto. Inténtalo de nuevo." };
+  const id = crypto.randomUUID();
+  const limit = getPlan(user.planId).maxProjects;
+
+  const created = await db.transaction(async (tx) => {
+    // Bloquea la fila del usuario para que dos envíos a la vez no se salten el límite.
+    await tx.execute(sql`SELECT id FROM ${userTable} WHERE id = ${user.id} FOR UPDATE`);
+    const [{ n }] = await tx.select({ n: count() }).from(projects).where(eq(projects.userId, user.id));
+    if (n >= limit) return false;
+    await tx.insert(projects).values({ id, userId: user.id, name: answers.nombre.slice(0, 120), answers });
+    return true;
+  });
+
+  if (!created) {
+    return { error: "Llegaste al límite de proyectos de tu plan. Mejora tu plan para crear más." };
   }
   revalidatePath("/proyectos");
-  redirect(`/proyectos/${data.id}`);
+  redirect(`/proyectos/${id}`);
 }
 
 export async function updateProject(projectId: string, _: FormState, formData: FormData): Promise<FormState> {
-  const { supabase } = await requireUser();
-  const answers: Answers = {};
-  for (const q of ALL_QUESTIONS) {
-    const value = String(formData.get(q.id) ?? "").trim().slice(0, 1500);
-    if (q.required && !value) return { error: `Falta responder: “${q.label}”.` };
-    if (value) answers[q.id] = value;
-  }
-  const { error } = await supabase
-    .from("projects")
-    .update({ name: answers.nombre.slice(0, 120), answers })
-    .eq("id", projectId);
-  if (error) return { error: "No pudimos guardar los cambios." };
+  const user = await requireUser();
+  const answers = readAnswers(formData);
+  if ("error" in answers) return { error: answers.error as string };
+  await db
+    .update(projects)
+    .set({ name: answers.nombre.slice(0, 120), answers })
+    .where(and(eq(projects.id, projectId), eq(projects.userId, user.id)));
   revalidatePath(`/proyectos/${projectId}`);
   redirect(`/proyectos/${projectId}`);
 }
 
 export async function deleteProject(projectId: string) {
-  const { supabase } = await requireUser();
-  await supabase.from("projects").delete().eq("id", projectId);
+  const user = await requireUser();
+  await db.delete(projects).where(and(eq(projects.id, projectId), eq(projects.userId, user.id)));
   revalidatePath("/proyectos");
   redirect("/proyectos");
 }
@@ -150,29 +181,27 @@ export async function generate(projectId: string, kind: string, adjustment?: str
   const mod = getModule(kind);
   if (!mod) return { ok: false, error: "Herramienta no encontrada." };
 
-  const { supabase, user } = await requireUser();
+  const user = await requireUser();
 
-  const { data: project } = await supabase
-    .from("projects")
-    .select("id, name, answers")
-    .eq("id", projectId)
-    .maybeSingle<{ id: string; name: string; answers: Answers }>();
+  const [project] = await db
+    .select()
+    .from(projects)
+    .where(and(eq(projects.id, projectId), eq(projects.userId, user.id)))
+    .limit(1);
   if (!project) return { ok: false, error: "Proyecto no encontrado." };
 
-  const { data: quota } = await supabase
-    .rpc("my_ai_quota")
-    .single<{ used: number; daily_limit: number }>();
-  if (quota && quota.used >= quota.daily_limit) {
+  const quota = await getQuota(user);
+  if (quota.used >= quota.daily_limit) {
     return {
       ok: false,
       error: `Usaste tus ${quota.daily_limit} acciones de IA de hoy. Vuelve mañana o mejora tu plan.`,
     };
   }
 
-  const { data: existing } = await supabase
-    .from("modules")
-    .select("kind, content")
-    .eq("project_id", projectId);
+  const existing = await db
+    .select({ kind: modules.kind, content: modules.content })
+    .from(modules)
+    .where(eq(modules.projectId, projectId));
 
   let content: Record<string, unknown>;
   try {
@@ -180,7 +209,7 @@ export async function generate(projectId: string, kind: string, adjustment?: str
       module: mod,
       projectName: project.name,
       answers: project.answers,
-      context: summarizeModules(existing ?? [], kind) || undefined,
+      context: summarizeModules(existing, kind) || undefined,
       adjustment: adjustment?.slice(0, 500),
     });
   } catch (e) {
@@ -189,17 +218,14 @@ export async function generate(projectId: string, kind: string, adjustment?: str
   }
 
   // Solo se cuenta en el límite diario cuando la IA respondió bien.
-  await supabase.from("ai_usage").insert({ user_id: user.id, project_id: projectId, kind });
+  await db.insert(aiUsage).values({ userId: user.id, projectId, kind });
 
-  const { error } = await supabase
-    .from("modules")
-    .upsert(
-      { project_id: projectId, user_id: user.id, kind, content },
-      { onConflict: "project_id,kind" },
-    );
-  if (error) return { ok: false, error: "No pudimos guardar el resultado." };
+  await db
+    .insert(modules)
+    .values({ id: crypto.randomUUID(), projectId, userId: user.id, kind, content })
+    .onDuplicateKeyUpdate({ set: { content, updatedAt: new Date() } });
 
-  await supabase.from("projects").update({ updated_at: new Date().toISOString() }).eq("id", projectId);
+  await db.update(projects).set({ updatedAt: new Date() }).where(eq(projects.id, projectId));
   refresh();
   return { ok: true };
 }

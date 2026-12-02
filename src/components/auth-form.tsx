@@ -10,7 +10,7 @@ export function AuthForm({ mode }: { mode: "entrar" | "registro" }) {
   const isSignUp = mode === "registro";
   const [state, action] = useActionState(isSignUp ? signUp : signIn, undefined);
   const params = useSearchParams();
-  const linkError = params.get("error") === "enlace";
+  const resetOk = params.get("reset") === "ok";
 
   if (state?.message) {
     return (
@@ -51,14 +51,21 @@ export function AuthForm({ mode }: { mode: "entrar" | "registro" }) {
           autoComplete={isSignUp ? "new-password" : "current-password"}
           required
         />
-        {isSignUp && <p className="mt-1 text-xs text-muted">Mínimo 8 caracteres.</p>}
+        {isSignUp ? (
+          <p className="mt-1 text-xs text-muted">Mínimo 8 caracteres.</p>
+        ) : (
+          <Link href="/recuperar" className="mt-1.5 inline-block text-xs font-semibold text-navy hover:underline">
+            ¿Olvidaste tu contraseña?
+          </Link>
+        )}
       </div>
 
-      {(state?.error || linkError) && (
-        <p className="rounded-lg bg-coral/10 px-3 py-2 text-sm text-coral">
-          {state?.error ?? "El enlace no es válido o ya expiró. Entra con tu correo y contraseña."}
+      {resetOk && !state?.error && (
+        <p className="rounded-lg bg-gold-soft px-3 py-2 text-sm text-navy">
+          Tu contraseña se cambió. Entra con la nueva.
         </p>
       )}
+      {state?.error && <p className="rounded-lg bg-coral/10 px-3 py-2 text-sm text-coral">{state.error}</p>}
 
       <SubmitButton pendingText={isSignUp ? "Creando tu cuenta…" : "Entrando…"}>
         {isSignUp ? "Crear mi cuenta gratis" : "Entrar"}

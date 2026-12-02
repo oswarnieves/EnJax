@@ -4,56 +4,64 @@ Herramienta para emprendedores hispanos de Jacksonville: convierte una idea en u
 
 **Herramientas:** Modelo de negocio (Lean Canvas) · Análisis FODA · Cliente ideal · Plan de 90 días · Pitch · Recursos locales.
 
-**Stack:** Next.js 16 + Tailwind · Supabase (login y base de datos) · API de Claude (IA) · Hostinger (hosting Node.js).
+**Stack:** Next.js 16 + Tailwind · MySQL de Hostinger (Drizzle) · Better Auth (login, verificación de correo, recuperar contraseña) · API de Claude (IA) · Hostinger Cloud (Node.js).
 
 ---
 
-## 1. Supabase
+## 1. Base de datos (una sola vez)
 
-1. Crea un proyecto nuevo en Supabase (región `us-east-1`).
-2. Ve a **SQL Editor**, pega todo el archivo `supabase/migrations/20261202000000_mi_plan_jax.sql` y dale **Run**.
-3. En **Authentication → URL Configuration**:
-   - **Site URL:** `https://emprende.enjacksonville.com`
-   - **Redirect URLs:** agrega `https://emprende.enjacksonville.com/auth/confirm`
-4. (Opcional) En **Authentication → Emails**, traduce al español el correo de confirmación.
-5. Copia la **Project URL** y la **Publishable key** de **Project Settings → API**.
+1. En hPanel → **Bases de datos → phpMyAdmin**, entra a tu base de datos.
+2. Pestaña **SQL** → pega todo el contenido de `sql/schema.sql` → **Continuar**.
+   Se crean 8 tablas: `user`, `session`, `account`, `verification`, `rateLimit` (login) y `projects`, `modules`, `ai_usage` (la app).
 
-## 2. Hostinger (Cloud Startup)
+## 2. Correo
 
-1. **Websites → Create Website → Web App → Import Git Repository** y elige este repositorio.
-2. Framework: Next.js (se detecta solo). Comandos: `npm run build`.
-3. Agrega las variables de entorno de `.env.example` con tus valores reales.
-4. Conecta el dominio `emprende.enjacksonville.com`. Como el dominio principal ya está en uso, Hostinger te dirá qué registro DNS (A o CNAME) crear para el subdominio.
+Crea en Hostinger un buzón, por ejemplo `hola@enjacksonville.com`. La app lo usa para enviar el enlace de confirmación de cuenta y el de recuperar contraseña.
+
+## 3. Hostinger (Cloud Startup)
+
+1. **Websites → Create Website → Web App → Import Git Repository** y elige `oswarnieves/EnJax`.
+2. Framework: Next.js (se detecta solo).
+3. Agrega las variables de entorno de `.env.example` con tus valores reales (contraseñas solo ahí, nunca en el código).
+4. Conecta el dominio `emprende.enjacksonville.com`.
 5. Cada `git push` a `main` vuelve a desplegar la app.
 
-## 3. Cambiar el plan de un miembro (mientras no hay Stripe)
+## 4. Cambiar el plan de un miembro (mientras no hay Stripe)
 
-En Supabase → SQL Editor:
+En phpMyAdmin → SQL:
 
 ```sql
-update public.profiles set plan_id = 'emprendedor'
-where id = (select id from auth.users where email = 'correo@ejemplo.com');
+UPDATE `user` SET planId = 'emprendedor' WHERE email = 'correo@ejemplo.com';
 ```
 
-Planes y límites se editan en la tabla `public.plans` (`max_projects`, `daily_ai_actions`).
+Los límites de cada plan están en `src/lib/plans.ts`:
+
+| Plan | Proyectos | Acciones de IA al día |
+|---|---|---|
+| gratis | 1 | 3 |
+| emprendedor | 5 | 25 |
+| pro | 25 | 100 |
 
 ## Desarrollo local
 
 ```bash
-cp .env.example .env.local   # y llena los valores
+cp .env.example .env.local   # y llena los valores (en local, sin SMTP los enlaces salen en la consola)
 npm install
 npm run dev                  # http://localhost:3000
 ```
 
+Si cambias `src/db/schema.ts`: `npx drizzle-kit push` (tablas de la app). Si actualizas Better Auth: `node scripts/auth-migrate.mjs` (tablas de login).
+
 ## Seguridad
 
-- Cada usuario solo ve sus propios proyectos (Row Level Security en todas las tablas).
-- El usuario no puede cambiarse de plan ni borrar su historial de uso para saltarse el límite diario.
-- El límite de proyectos se aplica en la base de datos, no solo en la app.
-- La clave de la IA vive solo en el servidor.
+- Cada consulta filtra por el usuario de la sesión: nadie ve ni modifica proyectos ajenos.
+- El usuario no puede cambiar su propio plan (`planId` no se acepta desde formularios).
+- El límite de proyectos se verifica dentro de una transacción; el de IA solo cuenta respuestas exitosas.
+- Contraseñas con hash, login bloqueado hasta confirmar el correo, límite de intentos.
+- La clave de la IA y la de la base de datos viven solo en el servidor.
 
 ## Próximos pasos
 
-- Pagos con Stripe (checkout + webhook que actualiza `profiles.plan_id`).
+- Pagos con Stripe (checkout + webhook que actualiza `user.planId`).
 - Marcar como "Miembro" la ficha del negocio en Voxel cuando alguien pague.
 - Herramienta gratis: "Ruta para abrir tu negocio en Jacksonville".

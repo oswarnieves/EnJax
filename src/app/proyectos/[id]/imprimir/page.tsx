@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { getProject } from "@/lib/data";
+import { getProject, requireUser } from "@/lib/data";
 import { MODULES } from "@/lib/modules";
 import { ModuleView } from "@/components/module-view";
 import { PrintButton } from "@/components/print-button";
@@ -18,7 +18,8 @@ export default function Page({ params }: PageProps<"/proyectos/[id]/imprimir">) 
 
 async function Printable({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const result = await getProject(id);
+  const user = await requireUser();
+  const result = await getProject(user, id);
   if (!result) notFound();
   const { project, modules } = result;
   const byKind = new Map(modules.map((m) => [m.kind, m]));

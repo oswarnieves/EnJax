@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { getProject, getQuota } from "@/lib/data";
+import { getProject, getQuota, requireUser } from "@/lib/data";
 import { MODULES } from "@/lib/modules";
 import { ALL_QUESTIONS } from "@/lib/questions";
 import { ModuleView } from "@/components/module-view";
@@ -22,7 +22,8 @@ export default function Page({ params }: PageProps<"/proyectos/[id]">) {
 
 async function ProjectView({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const [result, quota] = await Promise.all([getProject(id), getQuota()]);
+  const user = await requireUser();
+  const [result, quota] = await Promise.all([getProject(user, id), getQuota(user)]);
   if (!result) notFound();
   const { project, modules } = result;
   const byKind = new Map(modules.map((m) => [m.kind, m]));

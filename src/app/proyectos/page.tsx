@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import { getQuota, listProjects } from "@/lib/data";
+import { getQuota, listProjects, requireUser } from "@/lib/data";
 import { MODULES } from "@/lib/modules";
 import { QuotaBadge } from "@/components/quota-badge";
 
@@ -18,7 +18,8 @@ export default function Page() {
 }
 
 async function Projects() {
-  const [projects, quota] = await Promise.all([listProjects(), getQuota()]);
+  const user = await requireUser();
+  const [projects, quota] = await Promise.all([listProjects(user), getQuota(user)]);
 
   return (
     <>

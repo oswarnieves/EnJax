@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { getProject } from "@/lib/data";
+import { getProject, requireUser } from "@/lib/data";
 import { updateProject } from "@/app/actions";
 import { ProjectWizard } from "@/components/project-wizard";
 
@@ -16,7 +16,8 @@ export default function Page({ params }: PageProps<"/proyectos/[id]/editar">) {
 
 async function Editor({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const result = await getProject(id);
+  const user = await requireUser();
+  const result = await getProject(user, id);
   if (!result) notFound();
   return (
     <ProjectWizard
