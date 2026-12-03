@@ -50,6 +50,8 @@ npm install
 npm run dev                  # http://localhost:3000
 ```
 
+Nota: el build usa webpack (`next build --webpack`) porque el servidor de Hostinger no puede cargar el compilador nativo de Turbopack.
+
 Si cambias `src/db/schema.ts`: `npx drizzle-kit push` (tablas de la app). Si actualizas Better Auth: `node scripts/auth-migrate.mjs` (tablas de login).
 
 ## Seguridad
