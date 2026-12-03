@@ -28,7 +28,9 @@ CREATE TABLE `ai_usage` (
   `project_id` varchar(36) DEFAULT NULL,
   `kind` varchar(40) NOT NULL,
   `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
-  PRIMARY KEY (`id`)
+  PRIMARY KEY (`id`),
+  KEY `ai_usage_user_created_idx` (`user_id`,`created_at`),
+  CONSTRAINT `ai_usage_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `modules` (
@@ -40,7 +42,10 @@ CREATE TABLE `modules` (
   `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
   `updated_at` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
   PRIMARY KEY (`id`),
-  UNIQUE KEY `modules_project_kind_uq` (`project_id`,`kind`)
+  UNIQUE KEY `modules_project_kind_uq` (`project_id`,`kind`),
+  KEY `modules_user_idx` (`user_id`),
+  CONSTRAINT `modules_project_fk` FOREIGN KEY (`project_id`) REFERENCES `projects` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `modules_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `projects` (
@@ -50,7 +55,9 @@ CREATE TABLE `projects` (
   `answers` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (json_valid(`answers`)),
   `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
   `updated_at` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
-  PRIMARY KEY (`id`)
+  PRIMARY KEY (`id`),
+  KEY `projects_user_idx` (`user_id`),
+  CONSTRAINT `projects_user_fk` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `rateLimit` (
@@ -85,7 +92,7 @@ CREATE TABLE `user` (
   `image` text DEFAULT NULL,
   `createdAt` timestamp(3) NOT NULL DEFAULT current_timestamp(3),
   `updatedAt` timestamp(3) NOT NULL DEFAULT current_timestamp(3),
-  `planId` text DEFAULT NULL,
+  `planId` varchar(32) DEFAULT 'gratis',
   PRIMARY KEY (`id`),
   UNIQUE KEY `email` (`email`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
